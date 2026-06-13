@@ -1,102 +1,90 @@
 # forge-buoi5
 
-Forge app UI Kit — KVS, Custom Entity Store, và **Forge SQL** (DDL, DML, aggregate queries).
+Forge app — KVS, Custom Entity, Forge SQL, và **Confluence REST API** (`requestConfluence`).
 
 | Branch | Nội dung |
 | --- | --- |
 | `bt-1` | Cài đặt Cá nhân — `kvs.get/set/delete` |
 | `bt-2` | Lịch sử hoạt động — `kvs.query` + cursor |
-| `bt-3` | Checklist — custom entity + indexes + issueContext badge |
-| `bt-5` | **Sprint Tasks** — Forge SQL DDL/DML + `jira:projectPage` |
+| `bt-3` | Checklist — custom entity + indexes + issueContext |
+| `bt-5` | Sprint Tasks — Forge SQL DDL/DML + `jira:projectPage` |
+| `bt-6` | **Space Health Report** — Confluence API + `confluence:spacePage` |
 
 ---
 
-## Forge SQL: bảng `sprint_tasks`
+## Confluence: Space Health Report (`bt-6`)
 
-### Schema (DDL)
+Module `confluence:spacePage` hiển thị báo cáo sức khỏe space.
 
-Migration chạy qua `scheduledTrigger` (interval: `hour`) **và** tự động trước mỗi resolver SQL (`ensureSchema`) — không cần đợi trigger khi dev.
-
-```sql
-CREATE TABLE IF NOT EXISTS sprint_tasks (
-  id INT PRIMARY KEY AUTO_INCREMENT,
-  issue_key VARCHAR(50) NOT NULL,
-  title VARCHAR(255) NOT NULL,
-  status VARCHAR(50) NOT NULL,
-  priority VARCHAR(50) NOT NULL,
-  assignee VARCHAR(100),
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-)
-```
-
-```javascript
-// src/sql/migration.js
-migrationRunner.enqueue('v001_create_sprint_tasks', CREATE_SPRINT_TASKS_TABLE).run();
-```
-
-Manifest:
+### Scopes
 
 ```yaml
-modules:
-  sql:
-    - key: main
-      engine: mysql
-  scheduledTrigger:
-    - key: sprint-tasks-schema
-      function: runMigration
-      interval: hour
+permissions:
+  scopes:
+    - read:page:confluence
+    - read:space:confluence
+    - read:label:confluence
+    - search:confluence      # CQL search (space = KEY)
+    - write:label:confluence # addLabel review-needed
+    - storage:app            # các module Jira/KVS/SQL từ bt trước
 ```
 
-> Thêm module `sql` kích hoạt **major version upgrade** — cần `forge install --upgrade` sau deploy.
+### Resolvers → Confluence API
 
----
-
-## Resolvers (DML)
-
-| Resolver | SQL | Mô tả |
+| Resolver | API | Mô tả |
 | --- | --- | --- |
-| `createSprintTask` | `INSERT ... VALUES (?, ?, ?, ?, ?, ?)` | Prepared statement với `?` placeholders |
-| `getSprintTasks` | `SELECT ... WHERE issue_key = ? AND status = ?` | Filter theo issue + status |
-| `getSprintStats` | `SELECT status, COUNT(*) GROUP BY status` | Aggregate thống kê theo status |
+| `getSpacePages` | `GET /wiki/api/v2/spaces/{id}/pages` (paginate) | Tổng số pages trong space |
+| `getRecentPages` | `GET /wiki/rest/api/content/search?cql=... ORDER BY created DESC` | 5 pages mới nhất |
+| `getSpaceLabels` | CQL `space = KEY` + `expand=metadata.labels` | Aggregate labels, sort theo count |
+| `addLabel` | `POST /wiki/rest/api/content/{id}/label` | Gắn label `review-needed` |
 
-Ví dụ INSERT (không dùng string interpolation):
+Backend dùng `@forge/api`:
 
 ```javascript
-await sql
-  .prepare(`INSERT INTO sprint_tasks (...) VALUES (?, ?, ?, ?, ?, ?)`)
-  .bindParams(issueKey, title, status, priority, assignee, createdAt)
-  .execute();
+import api, { route } from '@forge/api';
+
+const response = await api.asUser().requestConfluence(
+  route`/wiki/rest/api/content/search?cql=${cql}&limit=5`,
+  { headers: { Accept: 'application/json' } },
+);
 ```
 
----
+> Dùng `route` tagged template — không nối chuỗi path thủ công (tránh injection).
 
-## UI: `jira:projectPage` — Sprint Tasks
+### UI
 
-Trang project hiển thị:
-
-1. **Stats cards** — số tasks theo từng status (từ `getSprintStats`)
-2. **Form thêm task** — gọi `createSprintTask`
-3. **Bảng tasks** — `DynamicTable` filter `issue_key` + `status` qua `getSprintTasks`
+- **Badge** — tổng pages
+- **DynamicTable** — 5 pages mới nhất + nút **Thêm label review-needed** từng dòng
+- **TagGroup / Tag** — top labels (`name (count)`)
 
 ---
 
-## Cấu trúc (bt-5)
+## Forge SQL (bt-5)
+
+Xem phần Sprint Tasks: bảng `sprint_tasks`, migration, resolvers `createSprintTask` / `getSprintTasks` / `getSprintStats`.
+
+---
+
+## Cấu trúc (bt-6)
 
 ```
 forge-buoi5/
-├── manifest.yml                    # sql + scheduledTrigger + projectPage
+├── manifest.yml
 ├── src/
-│   ├── index.js                    # KVS resolvers + SQL resolvers + runMigration export
+│   ├── index.js
+│   ├── confluence/
+│   │   └── space-health.js       # requestConfluence helpers
 │   ├── sql/
-│   │   └── migration.js            # DDL migrationRunner
+│   │   └── migration.js
 │   └── frontend/
-│       ├── sprint-tasks-page.jsx   # projectPage UI
-│       ├── checklist.jsx
-│       └── ...
+│       ├── space-health-report.jsx
+│       └── sprint-tasks-page.jsx
 └── README.md
 ```
 
 ## Chạy
+
+### Jira (Sprint Tasks, Checklist, …)
 
 ```bash
 npm install
@@ -104,21 +92,21 @@ forge deploy
 forge install --upgrade --site khangnd97.atlassian.net --product jira
 ```
 
-Migration chạy trong vòng 1 giờ sau deploy (scheduled trigger). Kiểm tra logs:
+### Confluence (Space Health Report)
 
 ```bash
-forge logs -e development
+forge install --upgrade --site khangnd97.atlassian.net --product confluence
 ```
 
-Xem schema trong Developer Console → **Storage → SQL → Manage**.
+Sau cài, mở **Space → Space Health Report** trong sidebar space.
 
 ## Kiểm tra
 
-1. Vào **Project → Apps → Sprint Tasks** trên Jira.
-2. Thêm vài task với issue key (vd. `PROJ-1`), status khác nhau.
-3. Stats cards cập nhật theo `GROUP BY status`.
-4. Filter issue key + status → bảng chỉ hiện rows khớp `WHERE issue_key = ? AND status = ?`.
-5. Developer Console → SQL → xác nhận bảng `sprint_tasks` và dữ liệu.
+1. Mở một Confluence space có vài pages và labels.
+2. **Space Health Report** hiển thị Badge tổng pages.
+3. Bảng 5 pages mới nhất — createdAt giảm dần.
+4. Tags hiển thị labels phổ biến trong space.
+5. Bấm **Thêm label review-needed** trên một page → refresh → label xuất hiện.
 
 ## App ID
 

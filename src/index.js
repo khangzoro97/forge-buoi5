@@ -4,6 +4,12 @@ import Resolver from '@forge/resolver';
 import { v4 as uuidv4 } from 'uuid';
 
 import { ensureSchema, runMigration } from './sql/migration.js';
+import {
+  addPageLabel,
+  fetchRecentSpacePages,
+  fetchSpaceLabels,
+  fetchSpacePageTotal,
+} from './confluence/space-health.js';
 
 export { runMigration };
 
@@ -376,6 +382,16 @@ resolver.define('getSprintStats', async () => {
 
   return result.rows;
 });
+
+resolver.define('getSpacePages', async ({ context }) => fetchSpacePageTotal(context));
+
+resolver.define('getRecentPages', async ({ context }) => fetchRecentSpacePages(context));
+
+resolver.define('getSpaceLabels', async ({ context }) => fetchSpaceLabels(context));
+
+resolver.define('addLabel', async ({ payload }) =>
+  addPageLabel({ pageId: payload?.pageId, labelName: payload?.labelName ?? 'review-needed' }),
+);
 
 export async function checklistDynamicProps(payload) {
   const issueKey = payload?.extension?.issue?.key;

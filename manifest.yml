@@ -6,6 +6,14 @@ modules:
     - key: sprint-tasks-schema
       function: runMigration
       interval: hour
+  confluence:spacePage:
+    - key: space-health-report
+      resource: space-health-ui
+      title: Space Health Report
+      route: space-health-report
+      render: native
+      resolver:
+        function: resolver
   jira:projectPage:
     - key: sprint-tasks-page
       resource: sprint-tasks-ui
@@ -57,6 +65,8 @@ modules:
     - key: runMigration
       handler: index.runMigration
 resources:
+  - key: space-health-ui
+    path: src/frontend/space-health-report.jsx
   - key: sprint-tasks-ui
     path: src/frontend/sprint-tasks-page.jsx
   - key: personal-settings-ui
@@ -70,6 +80,11 @@ resources:
 permissions:
   scopes:
     - storage:app
+    - read:page:confluence
+    - read:space:confluence
+    - read:label:confluence
+    - search:confluence
+    - write:label:confluence
 app:
   runtime:
     name: nodejs22.x
