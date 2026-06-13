@@ -1,96 +1,98 @@
 # forge-buoi5
 
-Forge app UI Kit — KVS key-value, query pagination, và **Custom Entity Store** (CRUD + indexed query).
+Forge app UI Kit — KVS, Custom Entity Store, và **Forge SQL** (DDL, DML, aggregate queries).
 
 | Branch | Nội dung |
 | --- | --- |
 | `bt-1` | Cài đặt Cá nhân — `kvs.get/set/delete` |
 | `bt-2` | Lịch sử hoạt động — `kvs.query` + cursor |
-| `bt-3` | **Checklist** — custom entity + indexes + issueContext badge |
+| `bt-3` | Checklist — custom entity + indexes + issueContext badge |
+| `bt-5` | **Sprint Tasks** — Forge SQL DDL/DML + `jira:projectPage` |
 
 ---
 
-## Custom Entity: `checklist-item`
+## Forge SQL: bảng `sprint_tasks`
 
-### Manifest
+### Schema (DDL)
 
-```yaml
-app:
-  storage:
-    entities:
-      - name: checklist-item
-        attributes:
-          title: { type: string }
-          isDone: { type: boolean }
-          priority: { type: integer }
-          issueKey: { type: string }
-        indexes:
-          - isDone
-          - name: by-issue-status
-            partition: [issueKey]
-            range: [priority]
+Migration chạy qua `scheduledTrigger` (interval: `hour`) **và** tự động trước mỗi resolver SQL (`ensureSchema`) — không cần đợi trigger khi dev.
+
+```sql
+CREATE TABLE IF NOT EXISTS sprint_tasks (
+  id INT PRIMARY KEY AUTO_INCREMENT,
+  issue_key VARCHAR(50) NOT NULL,
+  title VARCHAR(255) NOT NULL,
+  status VARCHAR(50) NOT NULL,
+  priority VARCHAR(50) NOT NULL,
+  assignee VARCHAR(100),
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+)
 ```
-
-### Indexes
-
-| Index | Loại | Mục đích |
-| --- | --- | --- |
-| `isDone` | Simple | Filter items đã hoàn thành (`WhereConditions.equalTo(true)`) |
-| `by-issue-status` | Composite | List items theo issue, sort theo priority |
-
----
-
-## Panel: Checklist (`jira:issuePanel`)
-
-### CRUD
-
-| Thao tác | API | Mô tả |
-| --- | --- | --- |
-| **Add** | `kvs.entity('checklist-item').set(key, attrs)` | TextArea + Select priority |
-| **List** | `.query().index('by-issue-status', { partition: [issueKey] }).sort(Sort.ASC)` | Sort theo priority |
-| **Toggle** | `.get(key)` → `.set(key, { ...isDone: !current })` | Checkbox |
-| **Delete** | `.delete(key)` | Nút Xóa |
-
-### Resolver APIs
-
-- `getChecklistItems` — list + stats `{ done, total }`
-- `addChecklistItem` — create entity
-- `toggleChecklistItem` — toggle `isDone`
-- `deleteChecklistItem` — delete entity
-- `queryDoneChecklistItems` — demo filter index `isDone`
-
----
-
-## Issue Context badge (`dynamicProperties`)
-
-Module `jira:issueContext` **Checklist** hiển thị lozenge **`X/Y`** (vd. `3/5`) khi panel thu gọn.
 
 ```javascript
-export async function checklistDynamicProps(payload) {
-  const { done, total } = await getChecklistStats(issueKey);
-  return {
-    status: {
-      type: 'lozenge',
-      value: { label: `${done}/${total}`, type: 'success' | 'inprogress' },
-    },
-  };
-}
+// src/sql/migration.js
+migrationRunner.enqueue('v001_create_sprint_tasks', CREATE_SPRINT_TASKS_TABLE).run();
 ```
 
-> Badge Forge chỉ nhận số nguyên — dùng **lozenge** để hiển thị `X/Y`. Cập nhật khi đóng issue context panel.
+Manifest:
+
+```yaml
+modules:
+  sql:
+    - key: main
+      engine: mysql
+  scheduledTrigger:
+    - key: sprint-tasks-schema
+      function: runMigration
+      interval: hour
+```
+
+> Thêm module `sql` kích hoạt **major version upgrade** — cần `forge install --upgrade` sau deploy.
 
 ---
 
-## Cấu trúc (bt-3)
+## Resolvers (DML)
+
+| Resolver | SQL | Mô tả |
+| --- | --- | --- |
+| `createSprintTask` | `INSERT ... VALUES (?, ?, ?, ?, ?, ?)` | Prepared statement với `?` placeholders |
+| `getSprintTasks` | `SELECT ... WHERE issue_key = ? AND status = ?` | Filter theo issue + status |
+| `getSprintStats` | `SELECT status, COUNT(*) GROUP BY status` | Aggregate thống kê theo status |
+
+Ví dụ INSERT (không dùng string interpolation):
+
+```javascript
+await sql
+  .prepare(`INSERT INTO sprint_tasks (...) VALUES (?, ?, ?, ?, ?, ?)`)
+  .bindParams(issueKey, title, status, priority, assignee, createdAt)
+  .execute();
+```
+
+---
+
+## UI: `jira:projectPage` — Sprint Tasks
+
+Trang project hiển thị:
+
+1. **Stats cards** — số tasks theo từng status (từ `getSprintStats`)
+2. **Form thêm task** — gọi `createSprintTask`
+3. **Bảng tasks** — `DynamicTable` filter `issue_key` + `status` qua `getSprintTasks`
+
+---
+
+## Cấu trúc (bt-5)
 
 ```
 forge-buoi5/
-├── manifest.yml              # entity + indexes + issuePanel + issueContext
+├── manifest.yml                    # sql + scheduledTrigger + projectPage
 ├── src/
-│   ├── index.js              # CRUD resolvers + checklistDynamicProps
+│   ├── index.js                    # KVS resolvers + SQL resolvers + runMigration export
+│   ├── sql/
+│   │   └── migration.js            # DDL migrationRunner
 │   └── frontend/
-│       ├── checklist.jsx           # issuePanel CRUD UI
-│       └── checklist-context.jsx   # issueContext summary
+│       ├── sprint-tasks-page.jsx   # projectPage UI
+│       ├── checklist.jsx
+│       └── ...
 └── README.md
 ```
 
@@ -102,18 +104,21 @@ forge deploy
 forge install --upgrade --site khangnd97.atlassian.net --product jira
 ```
 
-Sau deploy, kiểm tra indexes:
+Migration chạy trong vòng 1 giờ sau deploy (scheduled trigger). Kiểm tra logs:
 
 ```bash
-forge storage entities indexes list -e development
+forge logs -e development
 ```
+
+Xem schema trong Developer Console → **Storage → SQL → Manage**.
 
 ## Kiểm tra
 
-1. Mở issue → panel **Checklist** — thêm items, toggle, xóa.
-2. Sidebar phải → **Checklist** issue context — lozenge `X/Y`, mở ra thấy summary.
-3. Hoàn thành hết items → lozenge chuyển `success`.
-4. Items sort theo priority (1 = cao nhất).
+1. Vào **Project → Apps → Sprint Tasks** trên Jira.
+2. Thêm vài task với issue key (vd. `PROJ-1`), status khác nhau.
+3. Stats cards cập nhật theo `GROUP BY status`.
+4. Filter issue key + status → bảng chỉ hiện rows khớp `WHERE issue_key = ? AND status = ?`.
+5. Developer Console → SQL → xác nhận bảng `sprint_tasks` và dữ liệu.
 
 ## App ID
 

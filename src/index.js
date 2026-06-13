@@ -1,6 +1,11 @@
 import { kvs, Sort, WhereConditions } from '@forge/kvs';
+import sql from '@forge/sql';
 import Resolver from '@forge/resolver';
 import { v4 as uuidv4 } from 'uuid';
+
+import { ensureSchema, runMigration } from './sql/migration.js';
+
+export { runMigration };
 
 const ENTITY = 'checklist-item';
 
@@ -310,6 +315,66 @@ resolver.define('queryDoneChecklistItems', async () => {
     .getMany();
 
   return results.map(({ key, value }) => ({ key, ...value }));
+});
+
+resolver.define('createSprintTask', async ({ payload }) => {
+  await ensureSchema();
+
+  const issueKey = payload?.issueKey?.trim();
+  const title = payload?.title?.trim();
+  const status = payload?.status?.trim();
+  const priority = payload?.priority?.trim();
+  const assignee = payload?.assignee?.trim() || null;
+  const createdAt = new Date().toISOString().slice(0, 19).replace('T', ' ');
+
+  if (!issueKey || !title || !status || !priority) {
+    throw new Error('issueKey, title, status và priority là bắt buộc.');
+  }
+
+  const result = await sql
+    .prepare(
+      `INSERT INTO sprint_tasks (issue_key, title, status, priority, assignee, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .bindParams(issueKey, title, status, priority, assignee, createdAt)
+    .execute();
+
+  return {
+    insertId: result.rows.insertId,
+    affectedRows: result.rows.affectedRows,
+  };
+});
+
+resolver.define('getSprintTasks', async ({ payload }) => {
+  await ensureSchema();
+
+  const issueKey = payload?.issueKey?.trim();
+  const status = payload?.status?.trim();
+
+  if (!issueKey || !status) {
+    throw new Error('issueKey và status là bắt buộc cho filter.');
+  }
+
+  const result = await sql
+    .prepare(
+      `SELECT id, issue_key, title, status, priority, assignee, created_at
+       FROM sprint_tasks
+       WHERE issue_key = ? AND status = ?`,
+    )
+    .bindParams(issueKey, status)
+    .execute();
+
+  return result.rows;
+});
+
+resolver.define('getSprintStats', async () => {
+  await ensureSchema();
+
+  const result = await sql
+    .prepare(`SELECT status, COUNT(*) AS count FROM sprint_tasks GROUP BY status`)
+    .execute();
+
+  return result.rows;
 });
 
 export async function checklistDynamicProps(payload) {

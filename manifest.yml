@@ -1,4 +1,18 @@
 modules:
+  sql:
+    - key: main
+      engine: mysql
+  scheduledTrigger:
+    - key: sprint-tasks-schema
+      function: runMigration
+      interval: hour
+  jira:projectPage:
+    - key: sprint-tasks-page
+      resource: sprint-tasks-ui
+      title: Sprint Tasks
+      render: native
+      resolver:
+        function: resolver
   jira:issuePanel:
     - key: personal-settings-panel
       resource: personal-settings-ui
@@ -40,7 +54,11 @@ modules:
       handler: index.handler
     - key: checklist-dynamic-props
       handler: index.checklistDynamicProps
+    - key: runMigration
+      handler: index.runMigration
 resources:
+  - key: sprint-tasks-ui
+    path: src/frontend/sprint-tasks-page.jsx
   - key: personal-settings-ui
     path: src/frontend/personal-settings.jsx
   - key: activity-history-ui
