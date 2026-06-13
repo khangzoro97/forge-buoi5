@@ -1,0 +1,21 @@
+{
+  "name": "forge-buoi5",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "lint": "eslint src/**/*.{js,jsx}"
+  },
+  "dependencies": {
+    "@forge/kvs": "^1.6.2",
+    "@forge/react": "^11.15.0",
+    "@forge/resolver": "^1.8.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "eslint": "^8.57.0",
+    "eslint-plugin-react": "^7.34.0",
+    "eslint-plugin-react-hooks": "^4.6.0"
+  }
+}
