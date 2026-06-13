@@ -8,12 +8,22 @@ modules:
         function: resolver
       viewportSize: medium
       icon: https://developer.atlassian.com/platform/forge/images/issue-panel-icon.svg
+    - key: activity-history-panel
+      resource: activity-history-ui
+      title: Lịch sử hoạt động
+      render: native
+      resolver:
+        function: resolver
+      viewportSize: medium
+      icon: https://developer.atlassian.com/platform/forge/images/issue-panel-icon.svg
   function:
     - key: resolver
       handler: index.handler
 resources:
   - key: personal-settings-ui
     path: src/frontend/personal-settings.jsx
+  - key: activity-history-ui
+    path: src/frontend/activity-history.jsx
 permissions:
   scopes:
     - storage:app

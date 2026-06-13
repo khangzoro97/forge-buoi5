@@ -1,49 +1,85 @@
-# forge-buoi5 — Cài đặt Cá nhân (KVS)
+# forge-buoi5
 
-Forge app **UI Kit** với module `jira:issuePanel` — lưu preferences cá nhân qua Key-Value Store (`@forge/kvs`).
+Forge app UI Kit với hai issue panels — **Cài đặt Cá nhân** (KVS get/set/delete) và **Lịch sử hoạt động** (KVS query + cursor pagination).
 
-## Chức năng
+Branch `bt-2` — bài thực hành `kvs.query` với `WhereConditions.beginsWith`.
 
-- Panel **Cài đặt Cá nhân** trên mọi Jira issue.
-- Form 3 settings:
-  - **Ngôn ngữ ưa thích** — Select (vi / en / ja)
-  - **Hiển thị avatar** — Checkbox
-  - **Số items/trang** — Textfield (number, 1–100)
-- **Load** khi mở panel: `invoke('getSettings')` → `kvs.get`
-- **Save**: `invoke('saveSettings')` → `kvs.set`
-- **Reset về mặc định**: `invoke('deleteSettings')` → `kvs.delete`
-- Hiển thị **"Đã lưu lúc …"** sau khi save thành công.
+---
 
-## Key design
+## Panel: Lịch sử hoạt động
+
+Theo dõi mỗi lần user mở panel trên một issue.
+
+### Key pattern
 
 ```
-user-settings:{accountId}
+view-log:{issueKey}:{timestamp}:{accountId}
 ```
 
-- **Global per-user** — không dùng `issueKey`.
-- `accountId` lấy từ `context.accountId` trong resolver (không tin client gửi lên).
-- KVS tự scope theo app installation (tenant-safe).
+| Phần | Mô tả |
+| --- | --- |
+| `issueKey` | Key issue hiện tại (vd. `PROJ-123`) |
+| `timestamp` | Inverted epoch 13 chữ số — sort ascending = mới nhất trước |
+| `accountId` | Atlassian account ID user xem issue |
 
-### Giá trị lưu trong KVS
+**Ví dụ:** `view-log:PROJ-123:9999999987654:712020:abc-def`
+
+> `{timestamp}` trong key là `MAX_EPOCH - Date.now()` để `kvs.query().beginsWith(...)` trả logs mới nhất trước khi paginate bằng `nextCursor`. Giá trị `viewedAt` ISO thật lưu trong value object.
+
+### Value lưu trong KVS
 
 ```json
 {
-  "settings": {
-    "language": "vi",
-    "showAvatar": true,
-    "itemsPerPage": 25
-  },
-  "savedAt": "2026-06-13T10:30:00.000Z"
+  "issueKey": "PROJ-123",
+  "accountId": "712020:...",
+  "viewedAt": "2026-06-13T15:30:00.000Z"
 }
 ```
 
-### Mặc định (khi chưa lưu hoặc sau delete)
+---
 
-| Setting | Default |
-| --- | --- |
-| language | `vi` |
-| showAvatar | `true` |
-| itemsPerPage | `25` |
+## Luồng hoạt động
+
+```
+Mở panel
+  → recordView()     → kvs.set("view-log:{issueKey}:{ts}:{accountId}", value)
+  → getViewLogs()    → kvs.query().beginsWith("view-log:{issueKey}:").limit(5).getMany()
+
+Xem thêm
+  → getViewLogs({ cursor: nextCursor })   → 5 logs tiếp theo
+
+Xóa lịch sử
+  → clearViewLogs()  → query tất cả pages → kvs.delete từng key
+```
+
+---
+
+## Resolver APIs (activity history)
+
+| Function | KVS | Mô tả |
+| --- | --- | --- |
+| `recordView` | `kvs.set` | Ghi log khi panel mở |
+| `getViewLogs` | `kvs.query` + `beginsWith` + `cursor` | 5 logs/trang + `nextCursor` |
+| `clearViewLogs` | `kvs.query` loop + `kvs.delete` | Xóa toàn bộ logs của issue |
+
+### Query example (server)
+
+```javascript
+const { results, nextCursor } = await kvs
+  .query()
+  .where('key', WhereConditions.beginsWith(`view-log:${issueKey}:`))
+  .limit(5)
+  .cursor(cursor) // optional
+  .getMany();
+```
+
+---
+
+## Panel: Cài đặt Cá nhân (bt-1)
+
+Key: `user-settings:{accountId}` — xem branch `bt-1` hoặc phần resolver `getSettings` / `saveSettings` / `deleteSettings`.
+
+---
 
 ## Cấu trúc
 
@@ -51,47 +87,34 @@ user-settings:{accountId}
 forge-buoi5/
 ├── manifest.yml
 ├── src/
-│   ├── index.js                    # getSettings, saveSettings, deleteSettings
+│   ├── index.js                         # KVS resolvers
 │   └── frontend/
-│       └── personal-settings.jsx   # Form UI Kit
+│       ├── personal-settings.jsx
+│       └── activity-history.jsx
 └── README.md
 ```
 
-## Resolver APIs
-
-| Function | KVS | Mô tả |
-| --- | --- | --- |
-| `getSettings` | `kvs.get(key)` | Load settings + savedAt |
-| `saveSettings` | `kvs.set(key, value)` | Lưu settings mới + timestamp |
-| `deleteSettings` | `kvs.delete(key)` | Xóa key, trả defaults |
-
-## Yêu cầu
-
-- Node.js 22
-- Forge CLI
-- Scope `storage:app` trong manifest
-
-## Cài đặt
+## Chạy
 
 ```bash
 npm install
-forge register forge-buoi5   # lần đầu
 forge deploy
-forge install --site <site>.atlassian.net --product jira
+forge install --upgrade --site khangnd97.atlassian.net --product jira
 ```
 
-Nếu thêm scope: `forge install --upgrade --site <site>.atlassian.net --product jira`
+## Kiểm tra activity history
 
-## Kiểm tra
+1. Mở issue → panel **Lịch sử hoạt động (DEVELOPMENT)**.
+2. Mỗi lần mở → thêm 1 log, hiển thị 5 gần nhất.
+3. Mở panel nhiều lần / nhiều user → **Xem thêm** load 5 logs cũ hơn qua `nextCursor`.
+4. **Xóa lịch sử** → query + delete hết logs của issue đó.
 
-1. Mở issue bất kỳ → panel **Cài đặt Cá nhân (DEVELOPMENT)**.
-2. Form hiển thị giá trị hiện tại (hoặc default lần đầu).
-3. Đổi settings → **Lưu** → thấy "Đã lưu lúc …".
-4. Đóng/mở lại panel → settings được giữ.
-5. **Reset về mặc định** → form về default, timestamp biến mất.
+## Lưu ý KVS
+
+- `kvs.query` là **eventually consistent** — log vừa ghi có thể chưa hiện ngay (refresh panel).
+- `nextCursor` **không ổn định** — không persist, chỉ dùng trong session pagination.
+- `kvs.get` strict consistent; `kvs.query` dùng cho list + pagination.
 
 ## App ID
 
 `ari:cloud:ecosystem::app/5858da44-7b38-4c3b-b0ae-02f7b86add84`
-
-Đã cài trên `khangnd97.atlassian.net`.
