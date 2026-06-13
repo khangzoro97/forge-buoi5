@@ -10,6 +10,7 @@ import {
   fetchSpaceLabels,
   fetchSpacePageTotal,
 } from './confluence/space-health.js';
+import { registerBookmarkResolvers } from './bookmarks/resolvers.js';
 
 export { runMigration };
 
@@ -411,5 +412,7 @@ export async function checklistDynamicProps(payload) {
     },
   };
 }
+
+registerBookmarkResolvers(resolver);
 
 export const handler = resolver.getDefinitions();

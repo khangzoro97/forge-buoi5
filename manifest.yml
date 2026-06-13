@@ -46,6 +46,14 @@ modules:
         function: resolver
       viewportSize: medium
       icon: https://developer.atlassian.com/platform/forge/images/issue-panel-icon.svg
+    - key: bookmarks-panel
+      resource: bookmarks-ui
+      title: Bookmarks
+      render: native
+      resolver:
+        function: resolver
+      viewportSize: medium
+      icon: https://developer.atlassian.com/platform/forge/images/issue-panel-icon.svg
   jira:issueContext:
     - key: checklist-context
       resource: checklist-context-ui
@@ -75,11 +83,14 @@ resources:
     path: src/frontend/activity-history.jsx
   - key: checklist-ui
     path: src/frontend/checklist.jsx
+  - key: bookmarks-ui
+    path: src/frontend/bookmarks.jsx
   - key: checklist-context-ui
     path: src/frontend/checklist-context.jsx
 permissions:
   scopes:
     - storage:app
+    - read:jira-work
     - read:page:confluence
     - read:space:confluence
     - read:label:confluence
