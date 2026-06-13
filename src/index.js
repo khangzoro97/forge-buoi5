@@ -1,5 +1,8 @@
-import { kvs, WhereConditions } from '@forge/kvs';
+import { kvs, Sort, WhereConditions } from '@forge/kvs';
 import Resolver from '@forge/resolver';
+import { v4 as uuidv4 } from 'uuid';
+
+const ENTITY = 'checklist-item';
 
 const DEFAULT_SETTINGS = {
   language: 'vi',
@@ -183,5 +186,149 @@ resolver.define('clearViewLogs', async ({ context }) => {
 
   return deleteAllViewLogs(issueKey);
 });
+
+const listChecklistItemsForIssue = async (issueKey) => {
+  let cursor;
+  const items = [];
+
+  do {
+    let query = kvs
+      .entity(ENTITY)
+      .query()
+      .index('by-issue-status', { partition: [issueKey] })
+      .sort(Sort.ASC)
+      .limit(25);
+
+    if (cursor) {
+      query = query.cursor(cursor);
+    }
+
+    const { results, nextCursor } = await query.getMany();
+    items.push(
+      ...results.map(({ key, value }) => ({
+        key,
+        ...value,
+      })),
+    );
+    cursor = nextCursor;
+  } while (cursor);
+
+  return items;
+};
+
+const getChecklistStats = async (issueKey) => {
+  const items = await listChecklistItemsForIssue(issueKey);
+  const total = items.length;
+  const done = items.filter((item) => item.isDone).length;
+  return { done, total, items };
+};
+
+resolver.define('getChecklistItems', async ({ payload, context }) => {
+  const issueKey = context.extension?.issue?.key ?? payload?.issueKey;
+  if (!issueKey) {
+    throw new Error('Không xác định được issueKey.');
+  }
+
+  const { done, total, items } = await getChecklistStats(issueKey);
+  return { items, done, total };
+});
+
+resolver.define('addChecklistItem', async ({ payload, context }) => {
+  const issueKey = context.extension?.issue?.key;
+  if (!issueKey) {
+    throw new Error('Không xác định được issueKey.');
+  }
+
+  const title = payload?.title?.trim();
+  const priority = Number(payload?.priority);
+
+  if (!title) {
+    throw new Error('Tiêu đề không được để trống.');
+  }
+  if (Number.isNaN(priority) || priority < 1 || priority > 5) {
+    throw new Error('Priority phải từ 1 đến 5.');
+  }
+
+  const key = `checklist-${uuidv4()}`;
+  const item = {
+    title,
+    isDone: false,
+    priority,
+    issueKey,
+  };
+
+  await kvs.entity(ENTITY).set(key, item);
+  const stats = await getChecklistStats(issueKey);
+  return { key, item, ...stats };
+});
+
+resolver.define('toggleChecklistItem', async ({ payload, context }) => {
+  const issueKey = context.extension?.issue?.key;
+  const key = payload?.key;
+
+  if (!key) {
+    throw new Error('Thiếu key của checklist item.');
+  }
+
+  const current = await kvs.entity(ENTITY).get(key);
+  if (!current) {
+    throw new Error('Không tìm thấy checklist item.');
+  }
+
+  const item = {
+    ...current,
+    isDone: !current.isDone,
+  };
+
+  await kvs.entity(ENTITY).set(key, item);
+  const stats = await getChecklistStats(issueKey ?? current.issueKey);
+  return { key, item, ...stats };
+});
+
+resolver.define('deleteChecklistItem', async ({ payload, context }) => {
+  const issueKey = context.extension?.issue?.key;
+  const key = payload?.key;
+
+  if (!key) {
+    throw new Error('Thiếu key của checklist item.');
+  }
+
+  const current = await kvs.entity(ENTITY).get(key);
+  await kvs.entity(ENTITY).delete(key);
+
+  const stats = await getChecklistStats(issueKey ?? current?.issueKey);
+  return { deletedKey: key, ...stats };
+});
+
+resolver.define('queryDoneChecklistItems', async () => {
+  const { results } = await kvs
+    .entity(ENTITY)
+    .query()
+    .index('isDone')
+    .where(WhereConditions.equalTo(true))
+    .limit(25)
+    .getMany();
+
+  return results.map(({ key, value }) => ({ key, ...value }));
+});
+
+export async function checklistDynamicProps(payload) {
+  const issueKey = payload?.extension?.issue?.key;
+  if (!issueKey) {
+    return {};
+  }
+
+  const { done, total } = await getChecklistStats(issueKey);
+
+  return {
+    status: {
+      type: 'lozenge',
+      value: {
+        label: `${done}/${total}`,
+        type: total > 0 && done === total ? 'success' : 'inprogress',
+      },
+    },
+  };
+}
 
 export const handler = resolver.getDefinitions();

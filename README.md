@@ -1,96 +1,96 @@
 # forge-buoi5
 
-Forge app UI Kit với hai issue panels — **Cài đặt Cá nhân** (KVS get/set/delete) và **Lịch sử hoạt động** (KVS query + cursor pagination).
+Forge app UI Kit — KVS key-value, query pagination, và **Custom Entity Store** (CRUD + indexed query).
 
-Branch `bt-2` — bài thực hành `kvs.query` với `WhereConditions.beginsWith`.
+| Branch | Nội dung |
+| --- | --- |
+| `bt-1` | Cài đặt Cá nhân — `kvs.get/set/delete` |
+| `bt-2` | Lịch sử hoạt động — `kvs.query` + cursor |
+| `bt-3` | **Checklist** — custom entity + indexes + issueContext badge |
 
 ---
 
-## Panel: Lịch sử hoạt động
+## Custom Entity: `checklist-item`
 
-Theo dõi mỗi lần user mở panel trên một issue.
+### Manifest
 
-### Key pattern
-
+```yaml
+app:
+  storage:
+    entities:
+      - name: checklist-item
+        attributes:
+          title: { type: string }
+          isDone: { type: boolean }
+          priority: { type: integer }
+          issueKey: { type: string }
+        indexes:
+          - isDone
+          - name: by-issue-status
+            partition: [issueKey]
+            range: [priority]
 ```
-view-log:{issueKey}:{timestamp}:{accountId}
-```
 
-| Phần | Mô tả |
-| --- | --- |
-| `issueKey` | Key issue hiện tại (vd. `PROJ-123`) |
-| `timestamp` | Inverted epoch 13 chữ số — sort ascending = mới nhất trước |
-| `accountId` | Atlassian account ID user xem issue |
+### Indexes
 
-**Ví dụ:** `view-log:PROJ-123:9999999987654:712020:abc-def`
+| Index | Loại | Mục đích |
+| --- | --- | --- |
+| `isDone` | Simple | Filter items đã hoàn thành (`WhereConditions.equalTo(true)`) |
+| `by-issue-status` | Composite | List items theo issue, sort theo priority |
 
-> `{timestamp}` trong key là `MAX_EPOCH - Date.now()` để `kvs.query().beginsWith(...)` trả logs mới nhất trước khi paginate bằng `nextCursor`. Giá trị `viewedAt` ISO thật lưu trong value object.
+---
 
-### Value lưu trong KVS
+## Panel: Checklist (`jira:issuePanel`)
 
-```json
-{
-  "issueKey": "PROJ-123",
-  "accountId": "712020:...",
-  "viewedAt": "2026-06-13T15:30:00.000Z"
+### CRUD
+
+| Thao tác | API | Mô tả |
+| --- | --- | --- |
+| **Add** | `kvs.entity('checklist-item').set(key, attrs)` | TextArea + Select priority |
+| **List** | `.query().index('by-issue-status', { partition: [issueKey] }).sort(Sort.ASC)` | Sort theo priority |
+| **Toggle** | `.get(key)` → `.set(key, { ...isDone: !current })` | Checkbox |
+| **Delete** | `.delete(key)` | Nút Xóa |
+
+### Resolver APIs
+
+- `getChecklistItems` — list + stats `{ done, total }`
+- `addChecklistItem` — create entity
+- `toggleChecklistItem` — toggle `isDone`
+- `deleteChecklistItem` — delete entity
+- `queryDoneChecklistItems` — demo filter index `isDone`
+
+---
+
+## Issue Context badge (`dynamicProperties`)
+
+Module `jira:issueContext` **Checklist** hiển thị lozenge **`X/Y`** (vd. `3/5`) khi panel thu gọn.
+
+```javascript
+export async function checklistDynamicProps(payload) {
+  const { done, total } = await getChecklistStats(issueKey);
+  return {
+    status: {
+      type: 'lozenge',
+      value: { label: `${done}/${total}`, type: 'success' | 'inprogress' },
+    },
+  };
 }
 ```
 
----
-
-## Luồng hoạt động
-
-```
-Mở panel
-  → recordView()     → kvs.set("view-log:{issueKey}:{ts}:{accountId}", value)
-  → getViewLogs()    → kvs.query().beginsWith("view-log:{issueKey}:").limit(5).getMany()
-
-Xem thêm
-  → getViewLogs({ cursor: nextCursor })   → 5 logs tiếp theo
-
-Xóa lịch sử
-  → clearViewLogs()  → query tất cả pages → kvs.delete từng key
-```
+> Badge Forge chỉ nhận số nguyên — dùng **lozenge** để hiển thị `X/Y`. Cập nhật khi đóng issue context panel.
 
 ---
 
-## Resolver APIs (activity history)
-
-| Function | KVS | Mô tả |
-| --- | --- | --- |
-| `recordView` | `kvs.set` | Ghi log khi panel mở |
-| `getViewLogs` | `kvs.query` + `beginsWith` + `cursor` | 5 logs/trang + `nextCursor` |
-| `clearViewLogs` | `kvs.query` loop + `kvs.delete` | Xóa toàn bộ logs của issue |
-
-### Query example (server)
-
-```javascript
-const { results, nextCursor } = await kvs
-  .query()
-  .where('key', WhereConditions.beginsWith(`view-log:${issueKey}:`))
-  .limit(5)
-  .cursor(cursor) // optional
-  .getMany();
-```
-
----
-
-## Panel: Cài đặt Cá nhân (bt-1)
-
-Key: `user-settings:{accountId}` — xem branch `bt-1` hoặc phần resolver `getSettings` / `saveSettings` / `deleteSettings`.
-
----
-
-## Cấu trúc
+## Cấu trúc (bt-3)
 
 ```
 forge-buoi5/
-├── manifest.yml
+├── manifest.yml              # entity + indexes + issuePanel + issueContext
 ├── src/
-│   ├── index.js                         # KVS resolvers
+│   ├── index.js              # CRUD resolvers + checklistDynamicProps
 │   └── frontend/
-│       ├── personal-settings.jsx
-│       └── activity-history.jsx
+│       ├── checklist.jsx           # issuePanel CRUD UI
+│       └── checklist-context.jsx   # issueContext summary
 └── README.md
 ```
 
@@ -102,18 +102,18 @@ forge deploy
 forge install --upgrade --site khangnd97.atlassian.net --product jira
 ```
 
-## Kiểm tra activity history
+Sau deploy, kiểm tra indexes:
 
-1. Mở issue → panel **Lịch sử hoạt động (DEVELOPMENT)**.
-2. Mỗi lần mở → thêm 1 log, hiển thị 5 gần nhất.
-3. Mở panel nhiều lần / nhiều user → **Xem thêm** load 5 logs cũ hơn qua `nextCursor`.
-4. **Xóa lịch sử** → query + delete hết logs của issue đó.
+```bash
+forge storage entities indexes list -e development
+```
 
-## Lưu ý KVS
+## Kiểm tra
 
-- `kvs.query` là **eventually consistent** — log vừa ghi có thể chưa hiện ngay (refresh panel).
-- `nextCursor` **không ổn định** — không persist, chỉ dùng trong session pagination.
-- `kvs.get` strict consistent; `kvs.query` dùng cho list + pagination.
+1. Mở issue → panel **Checklist** — thêm items, toggle, xóa.
+2. Sidebar phải → **Checklist** issue context — lozenge `X/Y`, mở ra thấy summary.
+3. Hoàn thành hết items → lozenge chuyển `success`.
+4. Items sort theo priority (1 = cao nhất).
 
 ## App ID
 
